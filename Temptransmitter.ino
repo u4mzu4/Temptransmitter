@@ -1,104 +1,85 @@
+// Hőmérő Sonoff S26-ban (ESP8266EX, 1 MB): 2 db DS18B20 az IO2-n.
+// http://temptransmitter.local -> a két szenzor közül a kisebb érték, sima szövegként.
+// Frissítés WiFi-n: ArduinoOTA.
 #include <ESP8266WiFi.h>
+#include <ESP8266WiFiMulti.h>
 #include <ESP8266WebServer.h>
+#include <ArduinoOTA.h>
+#include <OneWire.h>
 #include <DallasTemperature.h>
-#include <credentials.h>
+#include "secrets.h"
 
-#define ONE_WIRE_BUS 12
-#define LEDPIN 13
-#define DS18B20_RESOLUTION 11
-#define TIMEOUT 5000
+#define HOSTNAME "temptransmitter"
+#define ONE_WIRE_BUS 2
+#define RELAYPIN 12         // a dugó reléje, mindig kikapcsolva
+#define LEDPIN 13           // LOW = világít
 #define REFRESHTIME 50000
 #define LEDON 500
-#define SERVER_PORT 80
-#define NR_OF_SENSORS 2
-
-char tempStr[5];
-unsigned long lastRefresh;
-bool ledIsOn;
+// A termosztát 8.0 fokot levon ebből az értékből (transmOffset[0]), a dugó viszont csak kb. 1.6 fokkal
+// melegszik a szoba fölé -> 8.0 - 1.6 (2026-12-26, Shelly BLU H&T mellett mérve).
+#define CORRECTION 6.4
 
 OneWire oneWire(ONE_WIRE_BUS);
 DallasTemperature sensor(&oneWire);
-DeviceAddress sensorDeviceAddress[NR_OF_SENSORS];
-ESP8266WebServer server(SERVER_PORT);
+ESP8266WebServer server(80);
+ESP8266WiFiMulti wifiMulti;
 
-void handleRoot()
+String tempStr = "85.0";    // hibaérték: a DS18B20 alapértelmezett regiszterértéke
+unsigned long lastRefresh;
+unsigned long ledStart;
+
+void readTemp()
 {
-  server.send(200, "text/plain", tempStr);
-  server.sendHeader("Connection", "close");
-  server.sendHeader("Access-Control-Allow-Origin", "*");
-  digitalWrite(LEDPIN, LOW);
-  ledIsOn = 1;
+  float minTemp = 85.0;     // ez marad, ha nincs érvényes mérés (hibaérték)
+  sensor.begin();           // újra megkeresi a szenzorokat
+  sensor.setResolution(11);
+  sensor.requestTemperatures();
+  for (int i = 0; i < sensor.getDeviceCount(); i++)
+  {
+    float t = sensor.getTempCByIndex(i);
+    if (t > -55.0 && t < minTemp) minTemp = t;
+  }
+  if (minTemp < 85.0) minTemp += CORRECTION;   // a 85.0 hibaérték változatlan marad
+  tempStr = String(minTemp, 1);
   lastRefresh = millis();
 }
 
-void ReadDS18B20()
+void handleRoot()
 {
-  unsigned short tempRaw[NR_OF_SENSORS];
-  float tempC;
-  unsigned long DS18B20timeout;
-
-  //read sensors
-  for (int j = 0; j < NR_OF_SENSORS; j++)
-  {
-    sensor.requestTemperaturesByAddress(sensorDeviceAddress[j]);
-    tempRaw[j] = sensor.getTemp(sensorDeviceAddress[j]);
-    DS18B20timeout = millis();
-    while (tempRaw[j] == 0x2A80)
-    {
-      sensor.requestTemperaturesByAddress(sensorDeviceAddress[j]);
-      tempRaw[j] = sensor.getTemp(sensorDeviceAddress[j]);
-      if (millis() - DS18B20timeout > TIMEOUT)
-      {
-        break;
-      }
-    }
-  }
-  tempC = min(tempRaw[0], tempRaw[1]) / 128.0;
-  dtostrf(tempC, 5, 1, tempStr);
-  lastRefresh = millis();
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.send(200, "text/plain", tempStr);
+  digitalWrite(LEDPIN, LOW);
+  ledStart = millis();
 }
 
 void setup()
 {
-  unsigned long wifitimeout;
-
-  pinMode(LEDPIN, OUTPUT);
+  digitalWrite(RELAYPIN, LOW);
+  pinMode(RELAYPIN, OUTPUT);
   digitalWrite(LEDPIN, HIGH);
-  sensor.begin();
-  for (int i = 0; i < NR_OF_SENSORS; i++)
-  {
-    sensor.getAddress(sensorDeviceAddress[i], i);
-    sensor.setResolution(sensorDeviceAddress[i], DS18B20_RESOLUTION);
-  }
+  pinMode(LEDPIN, OUTPUT);
 
+  WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
-  WiFi.begin (ssid, password);
-  // Wait for connection
-  wifitimeout = millis();
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(200);
-    if (millis() - wifitimeout > TIMEOUT)
-    {
-      break;
-    }
-  }
-  ReadDS18B20();
+  WiFi.hostname(HOSTNAME);
+  wifiMulti.addAP(ssid, password);     // otthon
+  wifiMulti.addAP(ssid2, password2);   // szülők
+  wifiMulti.run(10000);
+
+  ArduinoOTA.setHostname(HOSTNAME);
+  ArduinoOTA.setPassword(otaPassword);
+  ArduinoOTA.begin();
+
   server.on("/", handleRoot);
-  server.begin(SERVER_PORT);
+  server.begin();
+  readTemp();
 }
 
 void loop()
 {
-  static unsigned long timer;
-
+  wifiMulti.run(10000);     // ha nincs kapcsolat, az elérhető hálózatra csatlakozik
+  ArduinoOTA.handle();
   server.handleClient();
-  if ((millis() - lastRefresh > LEDON) && ledIsOn)
-  {
-    digitalWrite(LEDPIN, HIGH);
-    ledIsOn = 0;
-  }
-  if (millis() - lastRefresh > REFRESHTIME)
-  {
-    ReadDS18B20();
-  }
+  if (millis() - ledStart > LEDON) digitalWrite(LEDPIN, HIGH);
+  if (millis() - lastRefresh > REFRESHTIME) readTemp();
 }
