@@ -15,9 +15,9 @@
 #define LEDPIN 13           // LOW = világít
 #define REFRESHTIME 50000
 #define LEDON 500
-// A termosztát 8.0 fokot levon ebből az értékből (transmOffset[0]), a dugó viszont csak kb. 1.6 fokkal
-// melegszik a szoba fölé -> 8.0 - 1.6 (2026-12-26, Shelly BLU H&T mellett mérve).
-#define CORRECTION 6.4
+// A termosztát 8.0 fokot levon ebből az értékből (transmOffset[0]), a dugó viszont csak kb. 2.1 fokkal
+// melegszik a szoba fölé -> 8.0 - 2.1 (2026-12-26, összeszerelve, 3 órán át Shelly BLU H&T mellett mérve).
+#define CORRECTION 5.9
 
 OneWire oneWire(ONE_WIRE_BUS);
 DallasTemperature sensor(&oneWire);
